@@ -10,7 +10,11 @@ Live site: https://heygenyl.com · Repo: https://github.com/ggcldev/heygenyl-por
 
 ## 1. Stack and commands
 
-- Astro 6 (static output) + Tailwind CSS 4 via the Vite plugin. Node 22.
+- Astro 7 (static output, Vite 8) + Tailwind CSS 4 via the Vite plugin. Node 22 (Astro 7 needs
+  22.23.4 or newer).
+- `compressHTML: true` in `astro.config.mjs` is deliberate: Astro 7's default (`"jsx"`) drops
+  the space between text and an inline tag on the next line (the footer statement rendered
+  "andclarity over jargon"). Do not remove it without checking every page for joined words.
 - Blog is an Astro content collection (`src/content.config.ts`). Services and case studies are
   data-driven from `src/data/site.ts`, rendered by `src/components/ServiceTemplate.astro`.
 - `@astrojs/sitemap`, `@astrojs/mdx`, custom `rss.xml` route.

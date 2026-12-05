@@ -15,6 +15,10 @@ export default defineConfig({
   site: "https://heygenyl.com",
   output: "static",
   trailingSlash: "always",
+  // Astro 7 changed the default to "jsx", which drops the space between text
+  // and an inline tag on the next line (the footer statement rendered
+  // "andclarity over jargon"). `true` keeps the Astro 6 whitespace handling.
+  compressHTML: true,
   // Legacy service URLs → new /services/seo/ + /services/web-design/ structure.
   // Production 301s are enforced by public/.htaccess; these keep dev/preview in sync.
   redirects: {
