@@ -31,7 +31,8 @@ frontmatter and missing images.
 
 - **Deploy is fully automatic. Every push to `main` deploys the site and purges Cloudflare.**
   `.github/workflows/deploy.yml` runs: `npm ci` (Node 22) → `npm run build` → FTPS upload of
-  `dist/` to Hostinger `public_html/` (`SamKirkland/FTP-Deploy-Action@v4.3.5`) → a final step
+  `dist/` to Hostinger `public_html/` (`SamKirkland/FTP-Deploy-Action` v4.3.5, pinned to its
+  commit hash since 2026-12-05 because the step holds the FTP password) → a final step
   that POSTs `{"purge_everything":true}` to
   `https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/purge_cache` with a Bearer
   token. Never upload by hand and never add a manual "purge after deploy" step; it already exists.
