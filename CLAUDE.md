@@ -44,6 +44,8 @@ frontmatter and missing images.
   (see `.env.example`). `.env` is gitignored, so on a new machine copy `.env.example` to `.env`
   and fill those two values before running it. Same API call as the workflow's final step.
 - The `deploy` branch on origin is an old build-output branch. Ignore it. Never merge it.
+- The FTP deploy keeps `.ftp-deploy-sync-state.json` (a list of every file) in `public_html/`.
+  `public/.htaccess` refuses all dotfiles over the web except `/.well-known/` (2026-12-05).
 
 **The site sits behind TWO CDN layers:** Cloudflare in front, Hostinger's own CDN underneath
 (`x-hcdn-cache-status` header). The deploy purges only Cloudflare. Hostinger's CDN caches static
@@ -255,6 +257,15 @@ No eyebrow, intro text or note under the form (owner removed them).
   batches of 3, two in flight, one slower retry of 429/503 pages, builds issues + Excel locally (report code is
   a lazy chunk), downloads it, then emails the lead via FormSubmit AJAX to hi@ (dev logs it
   to the console instead). The email never goes to the Worker.
+- **Seeing who uses it** (added 2026-12-05; before this only a finished audit with an email
+  left any trace). GA funnel events from the browser, cookie-accepters only, no website or
+  email in them: `seo_audit_start` (website submitted) → `seo_audit_pages_found` (security
+  check passed, site read) → `seo_audit_ready` → `seo_audit_email` → `seo_audit_complete`,
+  plus `seo_audit_error` {reason = Worker error code} and `seo_audit_captcha_error` {code}.
+  The full count is in the Worker's logs (Cloudflare → Workers → heygenyl-seo-audit → Logs):
+  `audit_started` {host, pages} and `audit_refused` {code}. A Turnstile secret that
+  Cloudflare rejects now returns `not_configured` (503) and logs an error instead of
+  looking like a failed check. Worker changes need `npm run audit:deploy`.
 - **Shared, unit-tested** `src/lib/seo-audit/` (url, sitemap, extract, rules, xlsx, report),
   `tests/seo-audit.test.ts`. The `.xlsx` writer is home-made (stored zip, inline strings,
   styles, frozen header + filters); Excel opens it without repair (checked 2026-10-18).

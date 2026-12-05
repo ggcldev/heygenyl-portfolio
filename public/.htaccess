@@ -5,6 +5,10 @@ RewriteCond %{HTTPS} !=on [OR]
 RewriteCond %{HTTP_HOST} ^www\.heygenyl\.com$ [NC]
 RewriteRule ^ https://heygenyl.com%{REQUEST_URI} [L,R=301]
 
+# Never serve dotfiles. The deploy leaves .ftp-deploy-sync-state.json here (a list of every
+# file on the server); it is read over FTP, never over the web. /.well-known/ stays open.
+RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
 # 301 redirects: legacy service URLs → new /services/seo/ + /services/web-design/ structure
 RewriteRule ^services/seo-specialist/?$ /services/seo/ [R=301,L]
 RewriteRule ^services/local-seo/?$ /services/seo/local-seo/ [R=301,L]

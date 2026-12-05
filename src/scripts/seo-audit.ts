@@ -57,19 +57,33 @@ function loadTurnstile(): Promise<TurnstileApi> {
 	return turnstileLoader;
 }
 
-class AuditFailure extends Error {}
+/** A failed run: the message is shown to the visitor, the code only goes to analytics. */
+class AuditFailure extends Error {
+	constructor(
+		message: string,
+		readonly code = "client",
+	) {
+		super(message);
+	}
+}
+
+/**
+ * Funnel events for Google Analytics, so drop-off between the steps is visible. GA only
+ * loads once a visitor accepts cookies; the website and email are never sent with these.
+ */
+const track = (name: string, params: Record<string, string | number> = {}) => window.gtag?.("event", name, params);
 
 async function postJson(url: string, body: unknown): Promise<Json> {
 	let response: Response;
 	try {
 		response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 	} catch {
-		throw new AuditFailure("Couldn't reach the audit service. Check your connection and try again.");
+		throw new AuditFailure("Couldn't reach the audit service. Check your connection and try again.", "network");
 	}
 	try {
 		return (await response.json()) as Json;
 	} catch {
-		throw new AuditFailure("The audit service had a problem. Please try again in a minute.");
+		throw new AuditFailure("The audit service had a problem. Please try again in a minute.", "service");
 	}
 }
 
@@ -206,8 +220,10 @@ export function initSeoAudit(form: HTMLFormElement): void {
 			"expired-callback": () => {
 				token = null;
 			},
-			"error-callback": () => {
+			// Cloudflare's code says why (110200 = this domain isn't allowed on the widget).
+			"error-callback": (code?: string) => {
 				token = null;
+				track("seo_audit_captcha_error", { code: String(code ?? "unknown") });
 			},
 			// Cloudflare wants a human click ("Verify you are human"): wait for it.
 			"before-interactive-callback": () => {
@@ -225,15 +241,15 @@ export function initSeoAudit(form: HTMLFormElement): void {
 
 	/** A Turnstile token. Waits 20 s for the invisible check, or 3 min once the visitor has to tick the box. */
 	const getToken = async (whenTickNeeded: () => void): Promise<string> => {
-		if (!siteKey) throw new AuditFailure("The audit tool isn't set up yet. Please email me instead.");
+		if (!siteKey) throw new AuditFailure("The audit tool isn't set up yet. Please email me instead.", "not_configured");
 		try {
 			await ensureWidget();
 		} catch {
-			throw new AuditFailure("The security check couldn't load. Turn off content blockers for this site and try again.");
+			throw new AuditFailure("The security check couldn't load. Turn off content blockers for this site and try again.", "captcha_blocked");
 		}
 		if (token) return token;
 		return new Promise<string>((resolve, reject) => {
-			const fail = () => reject(new AuditFailure("Please tick the security check box, then try again."));
+			const fail = () => reject(new AuditFailure("Please tick the security check box, then try again.", "captcha_timeout"));
 			let timer = setTimeout(fail, needsTick ? TICK_WAIT_MS : TOKEN_WAIT_MS);
 			const tickNeeded = () => {
 				clearTimeout(timer);
@@ -326,7 +342,7 @@ export function initSeoAudit(form: HTMLFormElement): void {
 		const fetchBatch = async (batch: string[]): Promise<PageData[]> => {
 			let data = await send(batch);
 			if (!data || !data.ok) {
-				if (data && !data.ok && data.code === "expired") throw new AuditFailure(data.error);
+				if (data && !data.ok && data.code === "expired") throw new AuditFailure(data.error, data.code);
 				await sleep(1500);
 				data = await send(batch);
 			}
@@ -385,18 +401,19 @@ export function initSeoAudit(form: HTMLFormElement): void {
 		progress(current, `Finding the sitemap for ${site.hostname}…`);
 		const start = await postJson(`${endpoint}/start`, { url: site.href, token: turnstileToken });
 		useUpToken();
-		if (!start.ok) throw new AuditFailure(start.error);
-		if (!("session" in start)) throw new AuditFailure("The audit service had a problem. Please try again.");
+		if (!start.ok) throw new AuditFailure(start.error, start.code);
+		if (!("session" in start)) throw new AuditFailure("The audit service had a problem. Please try again.", "service");
 
 		const { session, site: auditSite, urls, keys } = start;
 		// A page loaded just before an update can meet a service that answers differently.
 		if (!Array.isArray(urls) || !Array.isArray(keys) || keys.length !== urls.length) {
-			throw new AuditFailure("The audit tool was just updated. Please refresh this page and try again.");
+			throw new AuditFailure("The audit tool was just updated. Please refresh this page and try again.", "outdated");
 		}
 		const keyOf = new Map(urls.map((url, index) => [url, keys[index] ?? ""]));
 		current.host = auditSite.host;
 		current.pagesFound = auditSite.totalUrls;
 		const total = urls.length;
+		track("seo_audit_pages_found", { pages: total });
 		progress(current, `Checking ${total} pages on ${auditSite.host}…`, 0.04);
 
 		const paceMs = typeof start.paceMs === "number" ? start.paceMs : 0;
@@ -416,6 +433,7 @@ export function initSeoAudit(form: HTMLFormElement): void {
 		const report = createReport(auditSite, pages);
 		current.file = { bytes: buildReportXlsx(report, { ...CONTACT, email: contactEmail }), name: reportFileName(report) };
 		current.report = report;
+		track("seo_audit_ready", { pages_checked: report.pages.length, issues: report.issues.length });
 	};
 
 	const startJob = (site: URL) => {
@@ -425,6 +443,7 @@ export function initSeoAudit(form: HTMLFormElement): void {
 		current.done = runAudit(current, site).catch((error: unknown) => {
 			useUpToken();
 			current.error = error instanceof AuditFailure ? error.message : "Something went wrong. Please try again.";
+			track("seo_audit_error", { reason: error instanceof AuditFailure ? error.code : "client" });
 		});
 		void current.done.then(() => settle(current));
 	};
@@ -497,6 +516,7 @@ export function initSeoAudit(form: HTMLFormElement): void {
 			showStep("email");
 			setStatus(`Starting your audit of ${site.hostname}…`, "running");
 			startJob(site);
+			track("seo_audit_start");
 			return;
 		}
 
@@ -510,6 +530,7 @@ export function initSeoAudit(form: HTMLFormElement): void {
 				return;
 			}
 			email = value;
+			track("seo_audit_email");
 			emailInput.disabled = true;
 			submit.disabled = true;
 			if (!job.report && !job.error) progress(job, "Finishing your audit…");

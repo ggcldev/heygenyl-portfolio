@@ -213,8 +213,16 @@ async function verifyTurnstile(env: Env, token: unknown, ip: string): Promise<vo
 	form.append("response", token);
 	if (ip !== "unknown") form.append("remoteip", ip);
 	const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: form });
-	const result = (await response.json().catch(() => ({}))) as { success?: boolean; hostname?: string; action?: string };
-	if (!result.success) throw new AuditError("captcha", "The security check failed. Please try again.", 400);
+	const result = (await response.json().catch(() => ({}))) as { success?: boolean; hostname?: string; action?: string; "error-codes"?: string[] };
+	if (!result.success) {
+		// A wrong or missing secret fails every visitor, so it must not look like a bad token.
+		const codes = result["error-codes"] ?? [];
+		if (codes.some((code) => code.endsWith("-input-secret"))) {
+			console.error("seo-audit: Turnstile rejected TURNSTILE_SECRET", codes.join(","));
+			throw new AuditError("not_configured", "The audit tool is not set up yet.", 503);
+		}
+		throw new AuditError("captcha", "The security check failed. Please try again.", 400);
+	}
 	// Tokens from other forms on the site don't count (Cloudflare's test keys report no action).
 	if (result.action && result.action !== TURNSTILE_ACTION) {
 		throw new AuditError("captcha", "The security check failed. Please try again.", 400);
@@ -501,6 +509,8 @@ async function start(request: Request, env: Env): Promise<AuditStartResponse> {
 	const keys = await Promise.all(chosen.urls.map((url) => pageKey(env, sessionData, url)));
 	// Counted only now: a site that couldn't be reached doesn't use up a free audit.
 	await useAllowance(env, visitor, allowance);
+	// Shows up in the Worker's logs (Cloudflare dashboard): which sites people audit.
+	console.log(JSON.stringify({ event: "audit_started", host, pages: chosen.urls.length, source, pace }));
 	return { ok: true, session, site: auditSite, urls: chosen.urls, keys, paceMs: pace };
 }
 
@@ -612,7 +622,11 @@ export default {
 			if (pathname.endsWith("/pages")) return json(await pages(request, env), 200, cors);
 			throw new AuditError("not_found", "Not found.", 404);
 		} catch (error) {
-			if (error instanceof AuditError) return json({ ok: false, code: error.code, error: error.message }, error.status, cors);
+			if (error instanceof AuditError) {
+				// Why an audit didn't start (failed security check, unreachable site, daily limit...).
+				if (pathname.endsWith("/start")) console.log(JSON.stringify({ event: "audit_refused", code: error.code }));
+				return json({ ok: false, code: error.code, error: error.message }, error.status, cors);
+			}
 			console.error("seo-audit error", error);
 			return json({ ok: false, code: "server", error: "Something went wrong. Please try again." }, 500, cors);
 		}
